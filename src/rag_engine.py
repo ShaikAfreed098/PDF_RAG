@@ -1,8 +1,8 @@
 import os
 from typing import List, Dict, Any, Tuple
-from langchain.schema import Document
+from langchain_core.documents import Document
 from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain.prompts import PromptTemplate
+from langchain_core.prompts import PromptTemplate
 from config.settings import LLM_MODEL, SYSTEM_PROMPT, CONDENSE_QUESTION_PROMPT
 from src.utils import logger
 

@@ -1,25 +1,61 @@
 import os
+import time
 from pathlib import Path
 from typing import List
-from langchain.schema import Document
+from langchain_core.documents import Document
 from langchain_community.vectorstores import FAISS
-from langchain_google_genai import GoogleGenAIEmbeddings
+from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from src.utils import logger
 
-def create_vector_store(documents: List[Document], embeddings: GoogleGenAIEmbeddings) -> FAISS:
+# Quota management settings for Gemini Free Tier
+EMBEDDING_BATCH_SIZE = 16   # Send small batches to avoid bursting the rate limit
+EMBEDDING_DELAY_SEC = 2.0    # 2-second delay between batches
+RATE_LIMIT_RETRY_DELAY = 10.0 # Wait 10 seconds if a 429 is encountered
+
+def create_vector_store(documents: List[Document], embeddings: GoogleGenerativeAIEmbeddings) -> FAISS:
     """
     Creates a new FAISS vector store from a list of documents.
+    Batches documents to avoid API rate limits (HTTP 429) and retries on failure.
     
     Args:
         documents (List[Document]): The chunked documents to index.
-        embeddings (GoogleGenAIEmbeddings): The embeddings client.
+        embeddings (GoogleGenerativeAIEmbeddings): The embeddings client.
         
     Returns:
         FAISS: The constructed FAISS index.
     """
     logger.info(f"Creating FAISS vector store with {len(documents)} documents...")
+    if not documents:
+        raise ValueError("Cannot create vector store from empty document list.")
+        
     try:
-        db = FAISS.from_documents(documents, embeddings)
+        # Create vector store using the first batch
+        first_batch = documents[:EMBEDDING_BATCH_SIZE]
+        db = FAISS.from_documents(first_batch, embeddings)
+        
+        # Add remaining documents incrementally in batches
+        for i in range(EMBEDDING_BATCH_SIZE, len(documents), EMBEDDING_BATCH_SIZE):
+            batch = documents[i : i + EMBEDDING_BATCH_SIZE]
+            logger.info(f"Indexing batch {i // EMBEDDING_BATCH_SIZE + 1} of {(len(documents) - 1) // EMBEDDING_BATCH_SIZE + 1} ({len(batch)} documents)...")
+            
+            retries = 3
+            while retries > 0:
+                try:
+                    db.add_documents(batch)
+                    break
+                except Exception as e:
+                    err_msg = str(e)
+                    if "429" in err_msg or "resource_exhausted" in err_msg.lower() or "quota" in err_msg.lower():
+                        logger.warning(f"Rate limit hit. Retrying in {RATE_LIMIT_RETRY_DELAY} seconds... (Retries left: {retries - 1})")
+                        time.sleep(RATE_LIMIT_RETRY_DELAY)
+                        retries -= 1
+                    else:
+                        raise e
+            else:
+                raise RuntimeError("Failed to add documents to FAISS index due to persistent rate limit errors.")
+                
+            time.sleep(EMBEDDING_DELAY_SEC)
+            
         logger.info("FAISS vector store created successfully.")
         return db
     except Exception as e:
@@ -43,13 +79,13 @@ def save_vector_store(db: FAISS, path: Path) -> None:
         logger.error(f"Failed to save FAISS vector store to {path}: {str(e)}")
         raise
 
-def load_vector_store(path: Path, embeddings: GoogleGenAIEmbeddings) -> FAISS:
+def load_vector_store(path: Path, embeddings: GoogleGenerativeAIEmbeddings) -> FAISS:
     """
     Loads a FAISS vector store from a local path.
     
     Args:
         path (Path): The directory path containing the FAISS index.
-        embeddings (GoogleGenAIEmbeddings): The embeddings client.
+        embeddings (GoogleGenerativeAIEmbeddings): The embeddings client.
         
     Returns:
         FAISS: The loaded FAISS index.
@@ -68,13 +104,14 @@ def load_vector_store(path: Path, embeddings: GoogleGenAIEmbeddings) -> FAISS:
         logger.error(f"Failed to load FAISS vector store: {str(e)}")
         raise
 
-def append_to_vector_store(documents: List[Document], embeddings: GoogleGenAIEmbeddings, path: Path) -> FAISS:
+def append_to_vector_store(documents: List[Document], embeddings: GoogleGenerativeAIEmbeddings, path: Path) -> FAISS:
     """
     Appends new documents to an existing FAISS vector store, or creates a new one if it doesn't exist.
+    Batches documents to avoid API rate limits (HTTP 429) and retries on failure.
     
     Args:
         documents (List[Document]): The new documents to add.
-        embeddings (GoogleGenAIEmbeddings): The embeddings client.
+        embeddings (GoogleGenerativeAIEmbeddings): The embeddings client.
         path (Path): The directory path of the FAISS index.
         
     Returns:
@@ -85,7 +122,30 @@ def append_to_vector_store(documents: List[Document], embeddings: GoogleGenAIEmb
         logger.info(f"Existing vector store found at {path}. Appending documents...")
         try:
             db = load_vector_store(path, embeddings)
-            db.add_documents(documents)
+            
+            # Append remaining documents incrementally in batches
+            for i in range(0, len(documents), EMBEDDING_BATCH_SIZE):
+                batch = documents[i : i + EMBEDDING_BATCH_SIZE]
+                logger.info(f"Appending batch {i // EMBEDDING_BATCH_SIZE + 1} of {(len(documents) - 1) // EMBEDDING_BATCH_SIZE + 1} ({len(batch)} documents)...")
+                
+                retries = 3
+                while retries > 0:
+                    try:
+                        db.add_documents(batch)
+                        break
+                    except Exception as e:
+                        err_msg = str(e)
+                        if "429" in err_msg or "resource_exhausted" in err_msg.lower() or "quota" in err_msg.lower():
+                            logger.warning(f"Rate limit hit. Retrying in {RATE_LIMIT_RETRY_DELAY} seconds... (Retries left: {retries - 1})")
+                            time.sleep(RATE_LIMIT_RETRY_DELAY)
+                            retries -= 1
+                        else:
+                            raise e
+                else:
+                    raise RuntimeError("Failed to append documents to FAISS index due to persistent rate limit errors.")
+                    
+                time.sleep(EMBEDDING_DELAY_SEC)
+                
             logger.info("Documents successfully appended.")
             save_vector_store(db, path)
             return db

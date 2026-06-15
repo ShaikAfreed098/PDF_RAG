@@ -1,6 +1,6 @@
 from typing import List, Dict, Any
-from langchain.text_splitter import RecursiveCharacterTextSplitter
-from langchain.schema import Document
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from langchain_core.documents import Document
 from config.settings import CHUNK_SIZE, CHUNK_OVERLAP
 from src.utils import logger
 

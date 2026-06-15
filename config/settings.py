@@ -21,7 +21,7 @@ CHUNK_OVERLAP = 100
 
 # Retrieval & LLM Configuration
 TOP_K = 5
-EMBEDDING_MODEL = "models/text-embedding-004"
+EMBEDDING_MODEL = "models/gemini-embedding-001"
 LLM_MODEL = "gemini-2.5-flash"
 
 # System Prompt for grounded QA
