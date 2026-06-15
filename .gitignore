@@ -1,0 +1,18 @@
+# Environments
+.env
+venv/
+.venv/
+env/
+
+# Python Cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+
+# Local Data Storage
+data/
+*.db
+*.faiss
+*.pkl
